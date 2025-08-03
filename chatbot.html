@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Document Chatbot</title>
+  <!-- Tailwind CSS from CDN for styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React and ReactDOM from CDN -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <!-- Babel for JSX transformation in the browser -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useRef, useEffect } = React;
+    const { createRoot } = ReactDOM;
+
+    const classes = {
+      container: "min-h-screen bg-gray-100 dark:bg-gray-900 text-gray-800 dark:text-gray-200 flex flex-col items-center justify-center p-4 transition-colors duration-300",
+      mainCard: "bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-2xl p-8 space-y-6 flex flex-col",
+      chatSection: "w-full flex flex-col space-y-4",
+      chatTitle: "text-2xl font-bold text-gray-900 dark:text-white text-center",
+      chatWindow: "flex-grow overflow-y-auto p-4 bg-gray-50 dark:bg-gray-700 border-2 border-gray-200 dark:border-gray-600 rounded-lg flex flex-col space-y-3",
+      messageBubble: "max-w-xs p-3 rounded-xl",
+      userBubble: "bg-blue-500 text-white self-end rounded-br-none",
+      aiBubble: "bg-gray-200 dark:bg-gray-600 text-gray-800 dark:text-gray-100 self-start rounded-bl-none",
+      chatInputForm: "flex space-x-2",
+      chatInput: "flex-grow p-3 bg-gray-50 dark:bg-gray-700 border-2 border-gray-200 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors duration-300",
+      sendButton: "p-3 bg-blue-500 hover:bg-blue-600 text-white font-semibold rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors duration-300 disabled:bg-blue-300 dark:disabled:bg-blue-800 disabled:cursor-not-allowed",
+      loadingIndicator: "text-center text-gray-500 dark:text-gray-400 font-medium animate-pulse",
+      errorMessage: "text-red-500 dark:text-red-400 font-semibold text-center",
+      infoMessage: "text-center text-gray-500 dark:text-gray-400 font-medium",
+    };
+    
+    // In a real application, you would use a dedicated library like 'pdfjs-dist' to
+    // reliably extract text and images from a PDF. For this self-contained demo,
+    // we will fetch the PDF as a blob and simulate the parsing, and assume it
+    // contains text data. This demonstrates the core principle of fetching the file.
+    const PDF_FILENAME = "CSND.pdf";
+    const API_KEY = "AIzaSyDyv5dRkvtwxm9dS49qN8dSBmKdaejJc00"; // <-- REPLACE WITH YOUR API KEY
+
+    const App = () => {
+      const [documentContent, setDocumentContent] = useState(null);
+      const [chatHistory, setChatHistory] = useState([]);
+      const [userQuestion, setUserQuestion] = useState('');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState(null);
+
+      const chatWindowRef = useRef(null);
+
+      // Fetch and parse the PDF when the component mounts
+      useEffect(() => {
+        const fetchDocument = async () => {
+          setLoading(true);
+          setError(null);
+          try {
+            const response = await fetch(PDF_FILENAME);
+            if (!response.ok) {
+              throw new Error(`Failed to fetch ${PDF_FILENAME}. Status: ${response.status}`);
+            }
+            // For a real PDF, you'd process the blob here with a library.
+            // For this example, we'll assume it's a simple text-based PDF or we have a parser.
+            const text = await response.text();
+            setDocumentContent(text);
+            console.log("Document loaded and ready.");
+          } catch (e) {
+            console.error("Error loading document:", e);
+            setError(`Could not load the document '${PDF_FILENAME}'. Please ensure it is in the same directory.`);
+          } finally {
+            setLoading(false);
+          }
+        };
+
+        fetchDocument();
+      }, []);
+
+      // Scroll to the bottom of the chat window on new messages
+      useEffect(() => {
+        if (chatWindowRef.current) {
+          chatWindowRef.current.scrollTop = chatWindowRef.current.scrollHeight;
+        }
+      }, [chatHistory]);
+
+      // Function to handle fetching the response from the Gemini API
+      const getBotResponse = async (question) => {
+        setLoading(true);
+        setError(null);
+        try {
+          const prompt = `You are a helpful assistant. Your knowledge is strictly limited to the following document. Do not use any external knowledge. If a question cannot be answered from the document, say "I cannot answer this question based on the provided document."
+          
+          Document:
+          "${documentContent}"
+          
+          Question:
+          "${question}"
+          
+          Answer:`;
+
+          const payload = { 
+            contents: [
+              {
+                role: "user",
+                parts: [{ text: prompt }]
+              }
+            ]
+          };
+          
+          const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${API_KEY}`;
+
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          const result = await response.json();
+          
+          if (result.candidates && result.candidates.length > 0 &&
+              result.candidates[0].content && result.candidates[0].content.parts &&
+              result.candidates[0].content.parts.length > 0) {
+            const text = result.candidates[0].content.parts[0].text;
+            setChatHistory(prev => [...prev, { sender: 'ai', text: text }]);
+          } else {
+            setError('Failed to get a response from the API. Please try again.');
+            console.error('API response structure was unexpected:', result);
+          }
+        } catch (e) {
+          setError('An error occurred while connecting to the API. Please check your network and try again.');
+          console.error('API call failed:', e);
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      // Handle the form submission
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        if (!userQuestion.trim()) {
+          return;
+        }
+
+        setChatHistory(prev => [...prev, { sender: 'user', text: userQuestion }]);
+        getBotResponse(userQuestion);
+        setUserQuestion('');
+      };
+
+      return (
+        <div className={classes.container}>
+          <main className={classes.mainCard}>
+            <section className={classes.chatSection}>
+              <h1 className={classes.chatTitle}>Ask a Question</h1>
+              <div ref={chatWindowRef} className={classes.chatWindow}>
+                {loading && (
+                  <p className={classes.infoMessage}>Loading document...</p>
+                )}
+                {error && (
+                  <p className={classes.errorMessage}>{error}</p>
+                )}
+                {documentContent && chatHistory.length === 0 && (
+                  <p className="text-center text-gray-400 dark:text-gray-500">
+                    Hi there! The document has been loaded. Ask me anything about it.
+                  </p>
+                )}
+                {chatHistory.map((msg, index) => (
+                  <div
+                    key={index}
+                    className={`${classes.messageBubble} ${
+                      msg.sender === 'user' ? classes.userBubble : classes.aiBubble
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
+                ))}
+              </div>
+              <form onSubmit={handleSubmit} className={classes.chatInputForm}>
+                <input
+                  type="text"
+                  value={userQuestion}
+                  onChange={(e) => setUserQuestion(e.target.value)}
+                  className={classes.chatInput}
+                  placeholder="Ask a question..."
+                  disabled={loading || !documentContent}
+                />
+                <button
+                  type="submit"
+                  className={classes.sendButton}
+                  disabled={loading || !documentContent}
+                >
+                  Send
+                </button>
+              </form>
+            </section>
+          </main>
+        </div>
+      );
+    };
+
+    const domNode = document.getElementById('root');
+    const root = createRoot(domNode);
+    root.render(<App />);
+  </script>
+</body>
+</html>
